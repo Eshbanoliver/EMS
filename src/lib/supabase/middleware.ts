@@ -44,15 +44,22 @@ export async function updateSession(request: NextRequest) {
   const isAuthenticated = Boolean(claims?.sub);
   const appMeta = (claims?.app_metadata || {}) as Record<string, unknown>;
   const roleCode = appMeta.roleCode as RoleCode | undefined;
+  const approvalStatus = appMeta.approvalStatus as string | undefined;
+  const isBlockedPending =
+    approvalStatus === "PENDING_APPROVAL" || approvalStatus === "REJECTED";
 
   const { pathname } = request.nextUrl;
   const isProtectedPage = PROTECTED_PREFIXES.some((prefix) =>
     pathname.startsWith(prefix)
   );
 
-  if (isProtectedPage && !isAuthenticated) {
+  if (isProtectedPage && (!isAuthenticated || isBlockedPending)) {
     const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set("next", pathname);
+    if (isBlockedPending) {
+      loginUrl.searchParams.set("pending", "1");
+    } else {
+      loginUrl.searchParams.set("next", pathname);
+    }
     return NextResponse.redirect(loginUrl);
   }
 
@@ -64,7 +71,7 @@ export async function updateSession(request: NextRequest) {
     }
   }
 
-  if (pathname === "/login" && isAuthenticated && roleCode) {
+  if (pathname === "/login" && isAuthenticated && roleCode && !isBlockedPending) {
     return NextResponse.redirect(
       new URL(getRoleDashboardPath(roleCode), request.url)
     );

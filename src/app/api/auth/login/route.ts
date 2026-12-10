@@ -37,24 +37,51 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const trimmedIdentifier = identifier.trim();
     const user = await prisma.user.findFirst({
       where: {
         OR: [
-          { username: identifier },
-          { email: identifier.toLowerCase() },
+          { username: trimmedIdentifier },
+          { email: trimmedIdentifier.toLowerCase() },
+          {
+            employee: {
+              employeeCode: {
+                equals: trimmedIdentifier,
+                mode: "insensitive",
+              },
+            },
+          },
         ],
       },
       include: {
-        employee: { select: { id: true } },
+        employee: { select: { id: true, employeeCode: true, status: true } },
         client: { select: { id: true } },
       },
     });
 
-    const loginEmail = user?.email || (identifier.includes("@") ? identifier.toLowerCase() : null);
+    const loginEmail =
+      user?.email || (trimmedIdentifier.includes("@") ? trimmedIdentifier.toLowerCase() : null);
     if (!loginEmail) {
       return NextResponse.json(
         { error: "Invalid credentials" },
         { status: 401 }
+      );
+    }
+
+    if (user?.employee?.status === "PENDING_APPROVAL") {
+      return NextResponse.json(
+        {
+          error: "Your account is pending Super Admin approval.",
+          pendingApproval: true,
+        },
+        { status: 403 }
+      );
+    }
+
+    if (user?.employee?.status === "REJECTED") {
+      return NextResponse.json(
+        { error: "Your employee registration was declined. Contact HR/Admin." },
+        { status: 403 }
       );
     }
 
@@ -85,9 +112,16 @@ export async function POST(request: NextRequest) {
       });
 
     if (authError || !authData.user) {
+      const msg = authError?.message || "Invalid credentials";
+      const isEmailNotConfirmed = msg.toLowerCase().includes("confirm");
       return NextResponse.json(
-        { error: authError?.message || "Invalid credentials" },
-        { status: 401 }
+        {
+          error: isEmailNotConfirmed
+            ? "Please verify your email address before signing in."
+            : msg,
+          ...(isEmailNotConfirmed ? { needsVerification: true, email: loginEmail } : {}),
+        },
+        { status: isEmailNotConfirmed ? 403 : 401 }
       );
     }
 
@@ -101,11 +135,27 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const isEmailVerified = Boolean(
+      authData.user.email_confirmed_at || user.emailVerifiedAt
+    );
+    if (!isEmailVerified) {
+      await supabase.auth.signOut();
+      return NextResponse.json(
+        {
+          error: "Please verify your email address before signing in.",
+          needsVerification: true,
+          email: user.email,
+        },
+        { status: 403 }
+      );
+    }
+
     // Link authUserId & sync authoritative app_metadata on Supabase Auth
     const supabaseAdmin = getSupabaseAdminClient();
     await supabaseAdmin.auth.admin.updateUserById(authData.user.id, {
       app_metadata: {
         roleCode: user.roleCode,
+        approvalStatus: user.employee?.status || "ACTIVE",
         emsUserId: user.id,
         employeeId: user.employee?.id ?? null,
         clientId: user.client?.id ?? null,
@@ -117,6 +167,9 @@ export async function POST(request: NextRequest) {
       data: {
         authUserId: authData.user.id,
         lastLoginAt: new Date(),
+        ...(authData.user.email_confirmed_at && !user.emailVerifiedAt
+          ? { emailVerifiedAt: new Date(authData.user.email_confirmed_at) }
+          : {}),
       },
     });
 

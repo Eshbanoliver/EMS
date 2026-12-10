@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, Download, Eye, Pencil, UserX } from "lucide-react";
+import { Plus, Download, Eye, Pencil, UserX, UserCheck, XCircle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -33,6 +33,13 @@ export function EmployeesManager({ canWrite = true }: { canWrite?: boolean }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<any | null>(null);
   const [confirmDeactivate, setConfirmDeactivate] = useState<any | null>(null);
+  const [approvingEmployee, setApprovingEmployee] = useState<any | null>(null);
+  const [approvalAction, setApprovalAction] = useState<"APPROVE" | "REJECT">("APPROVE");
+  const [approvalForm, setApprovalForm] = useState({
+    monthlySalary: "45000",
+    joiningDate: new Date().toISOString().slice(0, 10),
+    note: "",
+  });
   const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
@@ -194,6 +201,54 @@ export function EmployeesManager({ canWrite = true }: { canWrite?: boolean }) {
     }
   };
 
+  const openApproval = (emp: any, action: "APPROVE" | "REJECT") => {
+    setApprovingEmployee(emp);
+    setApprovalAction(action);
+    setApprovalForm({
+      monthlySalary: String(emp.monthlySalary ?? 45000),
+      joiningDate: emp.joiningDate
+        ? emp.joiningDate.slice(0, 10)
+        : new Date().toISOString().slice(0, 10),
+      note: "",
+    });
+  };
+
+  const handleApprovalSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!approvingEmployee) return;
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/employees/${approvingEmployee.id}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: approvalAction,
+          ...(approvalAction === "APPROVE"
+            ? {
+                monthlySalary: Number(approvalForm.monthlySalary) || 0,
+                joiningDate: approvalForm.joiningDate,
+              }
+            : {}),
+          note: approvalForm.note || undefined,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        toast.error(d.error || "Failed to process employee approval");
+        return;
+      }
+      toast.success(
+        approvalAction === "APPROVE"
+          ? `${approvingEmployee.fullName} approved and synced to Google Sheets`
+          : `${approvingEmployee.fullName} declined`
+      );
+      setApprovingEmployee(null);
+      loadEmployees();
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleDeactivate = async () => {
     if (!confirmDeactivate) return;
     setSaving(true);
@@ -227,10 +282,14 @@ export function EmployeesManager({ canWrite = true }: { canWrite?: boolean }) {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" asChild>
-            <a href="/api/employees?format=csv">
-              <Download className="h-4 w-4" /> Export CSV
-            </a>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              window.location.href = "/api/employees?format=csv";
+            }}
+          >
+            <Download className="h-4 w-4" /> Export CSV
           </Button>
           {canWrite && (
             <Button size="sm" onClick={openAdd}>
@@ -281,9 +340,11 @@ export function EmployeesManager({ canWrite = true }: { canWrite?: boolean }) {
               }}
               options={[
                 { label: "All Statuses", value: "" },
+                { label: "Pending Approval", value: "PENDING_APPROVAL" },
                 { label: "Active", value: "ACTIVE" },
                 { label: "On Leave", value: "ON_LEAVE" },
                 { label: "Inactive", value: "INACTIVE" },
+                { label: "Rejected", value: "REJECTED" },
                 { label: "Terminated", value: "TERMINATED" },
               ]}
             />
@@ -336,6 +397,26 @@ export function EmployeesManager({ canWrite = true }: { canWrite?: boolean }) {
                     )}
                     {canWrite && (
                       <>
+                        {e.status === "PENDING_APPROVAL" && (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => openApproval(e, "APPROVE")}
+                              title="Approve Employee Registration"
+                            >
+                              <UserCheck className="h-4 w-4 text-emerald-600" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => openApproval(e, "REJECT")}
+                              title="Decline Registration"
+                            >
+                              <XCircle className="h-4 w-4 text-destructive" />
+                            </Button>
+                          </>
+                        )}
                         <Button
                           variant="ghost"
                           size="icon"
@@ -617,6 +698,94 @@ export function EmployeesManager({ canWrite = true }: { canWrite?: boolean }) {
         onConfirm={handleDeactivate}
         loading={saving}
       />
+
+      <FormModal
+        open={Boolean(approvingEmployee)}
+        onOpenChange={(o) => !o && setApprovingEmployee(null)}
+        title={
+          approvalAction === "APPROVE"
+            ? `Approve Employee — ${approvingEmployee?.fullName} (${approvingEmployee?.employeeCode})`
+            : `Decline Registration — ${approvingEmployee?.fullName}`
+        }
+      >
+        <form onSubmit={handleApprovalSubmit} className="space-y-4">
+          {approvingEmployee?.user && (
+            <p className="text-xs text-muted-foreground">
+              Email Verification Status:{" "}
+              <strong>
+                {approvingEmployee.user.emailVerifiedAt
+                  ? `Verified (${new Date(approvingEmployee.user.emailVerifiedAt).toLocaleString()})`
+                  : "Not verified yet"}
+              </strong>
+            </p>
+          )}
+          {approvalAction === "APPROVE" ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>Joining Date (Attendance Start)</Label>
+                <Input
+                  type="date"
+                  required
+                  value={approvalForm.joiningDate}
+                  onChange={(e) =>
+                    setApprovalForm({
+                      ...approvalForm,
+                      joiningDate: e.target.value,
+                    })
+                  }
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Monthly Salary</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  required
+                  value={approvalForm.monthlySalary}
+                  onChange={(e) =>
+                    setApprovalForm({
+                      ...approvalForm,
+                      monthlySalary: e.target.value,
+                    })
+                  }
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <Label>Reason for Declining</Label>
+              <Input
+                required
+                placeholder="Reason shared with applicant"
+                value={approvalForm.note}
+                onChange={(e) =>
+                  setApprovalForm({ ...approvalForm, note: e.target.value })
+                }
+              />
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setApprovingEmployee(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant={approvalAction === "REJECT" ? "destructive" : "default"}
+              disabled={saving}
+            >
+              {saving
+                ? "Processing..."
+                : approvalAction === "APPROVE"
+                ? "Approve & Sync to Sheets"
+                : "Decline Registration"}
+            </Button>
+          </div>
+        </form>
+      </FormModal>
     </div>
   );
 }

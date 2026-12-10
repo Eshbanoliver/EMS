@@ -39,7 +39,14 @@ export const createEmployeeSchema = z.object({
   emergencyContactPhone: z.string().trim().optional().nullable(),
   emergencyContactRelation: z.string().trim().optional().nullable(),
   status: z
-    .enum(["ACTIVE", "INACTIVE", "ON_LEAVE", "TERMINATED"])
+    .enum([
+      "PENDING_APPROVAL",
+      "ACTIVE",
+      "INACTIVE",
+      "ON_LEAVE",
+      "TERMINATED",
+      "REJECTED",
+    ])
     .default("ACTIVE"),
   createLoginAccount: z.boolean().optional().default(false),
   username: z.string().trim().optional(),
@@ -51,6 +58,36 @@ export const createEmployeeSchema = z.object({
 });
 
 export const updateEmployeeSchema = createEmployeeSchema.partial();
+
+export const registerEmployeeSchema = z.object({
+  fullName: z.string().trim().min(2, "Full name must be at least 2 characters"),
+  email: z.string().trim().email("Please enter a valid work or personal email"),
+  phone: z.string().trim().min(7, "Phone number is required").optional().nullable(),
+  gender: z.string().trim().optional().nullable(),
+  address: z.string().trim().optional().nullable(),
+  departmentId: z.string().min(1, "Please select a department"),
+  designation: z.string().trim().min(2, "Designation is required"),
+  joiningDate: z.string().optional(),
+  employmentType: z
+    .enum(["FULL_TIME", "PART_TIME", "CONTRACT", "INTERN"])
+    .optional()
+    .default("FULL_TIME"),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters")
+    .regex(/[A-Za-z]/, "Password must include at least one letter")
+    .regex(/[0-9]/, "Password must include at least one number"),
+});
+
+export const approveEmployeeSchema = z.object({
+  action: z.enum(["APPROVE", "REJECT"]),
+  joiningDate: z.string().optional(),
+  monthlySalary: z.coerce.number().min(0).optional(),
+  departmentId: z.string().optional(),
+  designation: z.string().trim().min(2).optional(),
+  reportingManagerId: z.string().optional().nullable(),
+  note: z.string().trim().optional(),
+});
 
 export const createUserSchema = z.object({
   username: z.string().trim().min(3, "Username must be at least 3 chars"),

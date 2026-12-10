@@ -2,7 +2,6 @@ import { google, type sheets_v4 } from "googleapis";
 import { formatInTimeZone } from "date-fns-tz";
 import { prisma } from "@/lib/db/prisma";
 import { DEFAULT_TIMEZONE, getDateKeyInTz } from "@/lib/calculations/attendance";
-import type { Prisma } from "@prisma/client";
 
 export const GOOGLE_SHEETS_TABS = {
   EMPLOYEES: "Employees",
@@ -647,6 +646,81 @@ export async function syncLeaveRequestToSheets(leaveId: string) {
   }
 }
 
+export async function syncEmployeeToSheets(employeeId: string) {
+  const config = getGoogleSheetsConfig();
+  if (!config) {
+    await recordSyncLog({
+      entityType: "Employee",
+      entityId: employeeId,
+      sheetName: GOOGLE_SHEETS_TABS.EMPLOYEES,
+      status: "SKIPPED",
+      recordsSynced: 0,
+      errorMessage:
+        "Google Sheets credentials or spreadsheet ID not configured in environment.",
+    });
+    return { status: "SKIPPED" as const };
+  }
+
+  try {
+    const employee = await prisma.employee.findUnique({
+      where: { id: employeeId },
+      include: { department: { select: { name: true } } },
+    });
+    if (!employee) return { status: "SKIPPED" as const };
+
+    const row = [
+      employee.id,
+      employee.employeeCode,
+      employee.fullName,
+      employee.email,
+      employee.phone || "",
+      employee.department?.name || "",
+      employee.designation,
+      employee.employmentType,
+      getDateKeyInTz(employee.joiningDate),
+      employee.status,
+      formatTs(employee.updatedAt),
+    ];
+
+    await withRetry(async () => {
+      const sheets = createSheetsClient(config);
+      await ensureAllTabsAndHeaders(sheets, config.spreadsheetId);
+      await upsertSheetRows(
+        sheets,
+        config.spreadsheetId,
+        GOOGLE_SHEETS_TABS.EMPLOYEES,
+        [row]
+      );
+    });
+
+    await recordSyncLog({
+      entityType: "Employee",
+      entityId: employeeId,
+      sheetName: GOOGLE_SHEETS_TABS.EMPLOYEES,
+      status: "SUCCESS",
+      recordsSynced: 1,
+    });
+    return { status: "SUCCESS" as const };
+  } catch (err) {
+    const wrapped = err as { error?: unknown; attempts?: number };
+    const message =
+      wrapped?.error instanceof Error
+        ? wrapped.error.message
+        : err instanceof Error
+          ? err.message
+          : "Google Sheets employee sync failed";
+    await recordSyncLog({
+      entityType: "Employee",
+      entityId: employeeId,
+      sheetName: GOOGLE_SHEETS_TABS.EMPLOYEES,
+      status: "FAILED",
+      recordsSynced: 0,
+      errorMessage: `${message} (attempts: ${wrapped?.attempts || 3})`,
+    });
+    return { status: "FAILED" as const, error: message };
+  }
+}
+
 export async function syncAllToGoogleSheets(
   month?: string,
   triggeredByUserId?: string
@@ -770,7 +844,7 @@ export async function syncAllToGoogleSheets(
 
     const counts: Record<string, { updated: number; appended: number }> = {};
 
-    const { attempts } = await withRetry(async () => {
+    await withRetry(async () => {
       const sheets = createSheetsClient(config);
       await ensureAllTabsAndHeaders(sheets, config.spreadsheetId);
 
@@ -890,6 +964,8 @@ export async function retryFailedGoogleSheetsSyncs(
     let outcome: { status: string } = { status: "SKIPPED" };
     if (entityType === "Attendance" && entityId) {
       outcome = await syncAttendanceRecordToSheets(entityId);
+    } else if (entityType === "Employee" && entityId) {
+      outcome = await syncEmployeeToSheets(entityId);
     } else if (entityType === "LeaveRequest" && entityId) {
       outcome = await syncLeaveRequestToSheets(entityId);
     } else if (entityType === "FullSync") {

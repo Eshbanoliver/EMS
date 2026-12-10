@@ -1,8 +1,9 @@
 "use client";
 
 import React, { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Building2, Lock, Mail, ShieldCheck, Loader2, KeyRound, ArrowLeft } from "lucide-react";
+import { Building2, Lock, Mail, ShieldCheck, Loader2, KeyRound, ArrowLeft, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -30,18 +31,48 @@ function LoginFormContent() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [roleHint, setRoleHint] = useState("");
   const [loading, setLoading] = useState(false);
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
+  const [bannerMessage, setBannerMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (searchParams.get("reset") === "ready") {
       setMode("update-password");
+    } else if (searchParams.get("verified") === "pending_approval") {
+      setBannerMessage(
+        "Email verified! Your employee profile is still awaiting Super Admin approval."
+      );
+    } else if (searchParams.get("verified") === "1") {
+      setBannerMessage("Email verified successfully. You may now sign in.");
+    } else if (searchParams.get("pending") === "1") {
+      setBannerMessage(
+        "Your registration is pending Super Admin approval before dashboard access is enabled."
+      );
     } else if (searchParams.get("error") === "invalid_or_expired_link") {
-      toast.error("Password reset link is invalid or expired. Please request a new one.");
+      toast.error("Verification or reset link is invalid or expired.");
     }
   }, [searchParams]);
+
+  const handleResendVerification = async () => {
+    if (!unverifiedEmail) return;
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/resend-verification", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: unverifiedEmail }),
+      });
+      const d = await res.json();
+      if (!res.ok) toast.error(d.error || "Unable to resend verification email");
+      else toast.success(d.message || "Verification email sent");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setUnverifiedEmail(null);
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
@@ -50,6 +81,9 @@ function LoginFormContent() {
       });
       const data = await res.json();
       if (!res.ok) {
+        if (data.needsVerification && data.email) {
+          setUnverifiedEmail(data.email);
+        }
         toast.error(data.error || "Login failed");
         return;
       }
@@ -147,6 +181,29 @@ function LoginFormContent() {
             </CardDescription>
           </CardHeader>
           <CardContent>
+            {bannerMessage && (
+              <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-200">
+                {bannerMessage}
+              </div>
+            )}
+
+            {unverifiedEmail && (
+              <div className="mb-4 rounded-lg border border-blue-300 bg-blue-50 dark:bg-blue-950/30 p-3 text-xs space-y-2">
+                <p className="text-blue-900 dark:text-blue-100">
+                  Email verification is required for <strong>{unverifiedEmail}</strong>.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleResendVerification}
+                  disabled={loading}
+                >
+                  Resend Verification Email
+                </Button>
+              </div>
+            )}
+
             {mode === "login" && (
               <>
                 <form onSubmit={handleSubmit} className="space-y-4">
@@ -167,14 +224,14 @@ function LoginFormContent() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="identifier">Username or Email</Label>
+                    <Label htmlFor="identifier">Employee ID, Username, or Email</Label>
                     <div className="relative">
                       <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                       <Input
                         id="identifier"
                         value={identifier}
                         onChange={(e) => setIdentifier(e.target.value)}
-                        placeholder="e.g. admin or john.doe@ems-enterprise.com"
+                        placeholder="e.g. EMP0001, admin, or john.doe@ems-enterprise.com"
                         className="pl-9"
                         required
                       />
@@ -220,6 +277,15 @@ function LoginFormContent() {
                     )}
                   </Button>
                 </form>
+
+                <div className="mt-4">
+                  <Button variant="outline" className="w-full" asChild>
+                    <Link href="/register">
+                      <UserPlus className="h-4 w-4" />
+                      New Employee Self-Registration
+                    </Link>
+                  </Button>
+                </div>
 
                 <div className="mt-6 pt-4 border-t">
                   <p className="text-xs font-medium text-muted-foreground mb-2">

@@ -26,12 +26,17 @@ export async function getSession(): Promise<SessionPayload | null> {
         ],
       },
       include: {
-        employee: { select: { id: true } },
+        employee: { select: { id: true, status: true } },
         client: { select: { id: true } },
       },
     });
 
-    if (!dbUser || !dbUser.isActive) {
+    if (
+      !dbUser ||
+      !dbUser.isActive ||
+      dbUser.employee?.status === "PENDING_APPROVAL" ||
+      dbUser.employee?.status === "REJECTED"
+    ) {
       return null;
     }
 
@@ -40,7 +45,7 @@ export async function getSession(): Promise<SessionPayload | null> {
         where: { id: dbUser.id },
         data: { authUserId: authUser.id },
         include: {
-          employee: { select: { id: true } },
+          employee: { select: { id: true, status: true } },
           client: { select: { id: true } },
         },
       });

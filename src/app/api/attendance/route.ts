@@ -53,6 +53,7 @@ export async function GET(request: NextRequest) {
         employeeCode: true,
         fullName: true,
         designation: true,
+        joiningDate: true,
         department: { select: { name: true } },
       },
       orderBy: { fullName: "asc" },
@@ -84,7 +85,11 @@ export async function GET(request: NextRequest) {
   let absentToday = 0;
   let overtimeToday = 0;
 
-  const roster = employees.map((emp) => {
+  const eligibleEmployees = employees.filter(
+    (emp) => getDateKeyInTz(emp.joiningDate, tz) <= todayKey
+  );
+
+  const roster = eligibleEmployees.map((emp) => {
     const rec = todayMap.get(emp.id) || null;
     if (!rec) {
       absentToday += 1;
@@ -106,7 +111,7 @@ export async function GET(request: NextRequest) {
     records,
     roster,
     todaySummary: {
-      totalEmployees: employees.length,
+      totalEmployees: eligibleEmployees.length,
       presentToday,
       lateToday,
       halfDayToday,

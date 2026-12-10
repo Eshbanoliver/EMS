@@ -4,7 +4,12 @@ import { requireApiAuth } from "@/lib/auth/server";
 import { isAdminRole, sanitizeEmployeeForRole } from "@/lib/permissions/rbac";
 import { createEmployeeSchema } from "@/lib/validations";
 import { hashPassword } from "@/lib/auth/password";
+import { generateNextEmployeeCode } from "@/lib/employees/code";
 import { ensureSupabaseAuthUser } from "@/lib/supabase/auth-sync";
+import {
+  syncEmployeeToSheets,
+  triggerNonBlockingSheetsSync,
+} from "@/lib/google-sheets/sync";
 import { logActivity } from "@/lib/utils/audit";
 import { toCsvString } from "@/lib/exports/export";
 import type { Prisma } from "@prisma/client";
@@ -65,7 +70,15 @@ export async function GET(request: NextRequest) {
       include: {
         department: { select: { id: true, name: true, code: true } },
         reportingManager: { select: { id: true, fullName: true, employeeCode: true } },
-        user: { select: { id: true, username: true, roleCode: true, isActive: true } },
+        user: {
+          select: {
+            id: true,
+            username: true,
+            roleCode: true,
+            isActive: true,
+            emailVerifiedAt: true,
+          },
+        },
       },
       orderBy: { createdAt: "desc" },
       ...(format === "csv"
@@ -150,15 +163,7 @@ export async function POST(request: NextRequest) {
     }
 
     const employee = await prisma.$transaction(async (tx) => {
-      const count = await tx.employee.count();
-      let codeNum = count + 1;
-      let employeeCode = `EMP-${String(codeNum).padStart(4, "0")}`;
-      while (
-        await tx.employee.findUnique({ where: { employeeCode } })
-      ) {
-        codeNum += 1;
-        employeeCode = `EMP-${String(codeNum).padStart(4, "0")}`;
-      }
+      const employeeCode = await generateNextEmployeeCode(tx);
 
       let userId: string | null = null;
       if (data.createLoginAccount) {
@@ -233,6 +238,12 @@ export async function POST(request: NextRequest) {
       entityId: employee.id,
       details: { employeeCode: employee.employeeCode, fullName: employee.fullName },
     });
+
+    if (employee.status === "ACTIVE") {
+      triggerNonBlockingSheetsSync("employee-create", () =>
+        syncEmployeeToSheets(employee.id)
+      );
+    }
 
     return NextResponse.json({ employee }, { status: 201 });
   } catch (error) {

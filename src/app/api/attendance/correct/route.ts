@@ -6,6 +6,8 @@ import { attendanceCorrectionSchema } from "@/lib/validations";
 import {
   calculateCheckoutMetrics,
   determineCheckInResult,
+  getDateKeyInTz,
+  DEFAULT_TIMEZONE,
   DEFAULT_ATTENDANCE_RULE,
 } from "@/lib/calculations/attendance";
 import {
@@ -31,10 +33,23 @@ export async function POST(request: NextRequest) {
   const data = parsed.data;
   const targetEmployee = await prisma.employee.findUnique({
     where: { id: data.employeeId },
-    select: { id: true, fullName: true, reportingManagerId: true },
+    select: {
+      id: true,
+      fullName: true,
+      status: true,
+      joiningDate: true,
+      reportingManagerId: true,
+    },
   });
   if (!targetEmployee) {
     return NextResponse.json({ error: "Employee not found" }, { status: 404 });
+  }
+
+  if (targetEmployee.status === "PENDING_APPROVAL") {
+    return NextResponse.json(
+      { error: "Approve the employee before logging attendance records" },
+      { status: 400 }
+    );
   }
 
   if (!isAdminRole(session.roleCode)) {
@@ -52,6 +67,19 @@ export async function POST(request: NextRequest) {
   const rule =
     (await prisma.attendanceRule.findFirst({ where: { isDefault: true } })) ??
     DEFAULT_ATTENDANCE_RULE;
+
+  const joiningDateKey = getDateKeyInTz(
+    targetEmployee.joiningDate,
+    rule.timezone || DEFAULT_TIMEZONE
+  );
+  if (data.dateKey < joiningDateKey) {
+    return NextResponse.json(
+      {
+        error: `Cannot record attendance prior to employee joining date (${joiningDateKey})`,
+      },
+      { status: 400 }
+    );
+  }
 
   const checkInDate = data.checkInTime ? new Date(data.checkInTime) : null;
   const checkOutDate = data.checkOutTime ? new Date(data.checkOutTime) : null;

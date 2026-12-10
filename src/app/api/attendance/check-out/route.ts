@@ -32,8 +32,27 @@ export async function POST(request: NextRequest) {
     (await prisma.attendanceRule.findFirst({ where: { isDefault: true } })) ??
     DEFAULT_ATTENDANCE_RULE;
 
+  const tz = rule.timezone || DEFAULT_TIMEZONE;
   const now = new Date();
-  const dateKey = getDateKeyInTz(now, rule.timezone || DEFAULT_TIMEZONE);
+  const dateKey = getDateKeyInTz(now, tz);
+
+  const emp = await prisma.employee.findUnique({
+    where: { id: session.employeeId },
+    select: { status: true, joiningDate: true },
+  });
+  if (!emp || emp.status !== "ACTIVE") {
+    return NextResponse.json(
+      { error: "Attendance is only active for approved employees." },
+      { status: 403 }
+    );
+  }
+  const joiningDateKey = getDateKeyInTz(emp.joiningDate, tz);
+  if (dateKey < joiningDateKey) {
+    return NextResponse.json(
+      { error: `Attendance starts from your joining date (${joiningDateKey}).` },
+      { status: 400 }
+    );
+  }
 
   const existing = await prisma.attendance.findUnique({
     where: {

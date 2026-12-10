@@ -3,6 +3,10 @@ import { prisma } from "@/lib/db/prisma";
 import { requireApiAuth } from "@/lib/auth/server";
 import { isAdminRole, sanitizeEmployeeForRole } from "@/lib/permissions/rbac";
 import { updateEmployeeSchema } from "@/lib/validations";
+import {
+  syncEmployeeToSheets,
+  triggerNonBlockingSheetsSync,
+} from "@/lib/google-sheets/sync";
 import { logActivity } from "@/lib/utils/audit";
 
 export async function GET(
@@ -157,6 +161,12 @@ export async function PATCH(
     entityType: "Employee",
     entityId: id,
   });
+
+  if (updated.status === "ACTIVE") {
+    triggerNonBlockingSheetsSync("employee-update", () =>
+      syncEmployeeToSheets(updated.id)
+    );
+  }
 
   return NextResponse.json({
     employee: sanitizeEmployeeForRole(updated, session.roleCode, session.employeeId),

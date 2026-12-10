@@ -53,8 +53,40 @@ export async function POST(request: NextRequest) {
     (await prisma.attendanceRule.findFirst({ where: { isDefault: true } })) ??
     DEFAULT_ATTENDANCE_RULE;
 
+  const tz = rule.timezone || DEFAULT_TIMEZONE;
   const now = new Date();
-  const dateKey = getDateKeyInTz(now, rule.timezone || DEFAULT_TIMEZONE);
+  const dateKey = getDateKeyInTz(now, tz);
+
+  const targetEmployee = await prisma.employee.findUnique({
+    where: { id: targetEmployeeId },
+    select: { id: true, status: true, joiningDate: true, fullName: true },
+  });
+
+  if (!targetEmployee) {
+    return NextResponse.json({ error: "Employee record not found" }, { status: 404 });
+  }
+
+  if (targetEmployee.status !== "ACTIVE") {
+    return NextResponse.json(
+      {
+        error:
+          targetEmployee.status === "PENDING_APPROVAL"
+            ? "Attendance is locked until your registration is approved by Super Admin."
+            : `Attendance cannot be logged while employment status is ${targetEmployee.status}.`,
+      },
+      { status: 403 }
+    );
+  }
+
+  const joiningDateKey = getDateKeyInTz(targetEmployee.joiningDate, tz);
+  if (dateKey < joiningDateKey) {
+    return NextResponse.json(
+      {
+        error: `Attendance starts from your joining date (${joiningDateKey}).`,
+      },
+      { status: 400 }
+    );
+  }
 
   const existing = await prisma.attendance.findUnique({
     where: { employeeId_dateKey: { employeeId: targetEmployeeId, dateKey } },

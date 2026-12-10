@@ -5,6 +5,7 @@ const STATUS_MAP: Record<
   string,
   { label: string; variant: "success" | "warning" | "danger" | "info" | "secondary" | "default" }
 > = {
+  PENDING_APPROVAL: { label: "Pending Approval", variant: "warning" },
   ACTIVE: { label: "Active", variant: "success" },
   INACTIVE: { label: "Inactive", variant: "secondary" },
   ARCHIVED: { label: "Archived", variant: "secondary" },

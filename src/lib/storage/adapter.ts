@@ -69,7 +69,7 @@ export function validateUploadFile(
   return { valid: true, ext };
 }
 
-function useSupabaseStorage(): boolean {
+function isSupabaseStorageEnabled(): boolean {
   if (process.env.STORAGE_PROVIDER === "local" || process.env.STORAGE_PROVIDER === "s3") {
     return false;
   }
@@ -78,7 +78,7 @@ function useSupabaseStorage(): boolean {
   );
 }
 
-function useS3Storage(): boolean {
+function isS3StorageEnabled(): boolean {
   return (
     process.env.STORAGE_PROVIDER === "s3" &&
     Boolean(process.env.S3_BUCKET) &&
@@ -135,7 +135,7 @@ export async function putPrivateObject(params: {
   const storageKey = `${safeFolder}/${uniqueId}-${safeName}`;
   const bucket = params.bucket || DEFAULT_SUPABASE_BUCKET;
 
-  if (useSupabaseStorage()) {
+  if (isSupabaseStorageEnabled()) {
     const supabase = getSupabaseAdminClient();
     const { error } = await supabase.storage
       .from(bucket)
@@ -155,7 +155,7 @@ export async function putPrivateObject(params: {
     };
   }
 
-  if (useS3Storage()) {
+  if (isS3StorageEnabled()) {
     const client = getS3Client();
     await client.send(
       new PutObjectCommand({

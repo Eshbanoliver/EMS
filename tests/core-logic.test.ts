@@ -10,6 +10,7 @@ import {
   determineCheckInStatus,
 } from "@/lib/calculations/attendance";
 import { formatAttendanceSheetRow } from "@/lib/google-sheets/sync";
+import { computeNextEmployeeCodeFromList } from "@/lib/employees/code";
 import {
   calculateAttendancePercentage,
   calculateMonthlySalaryServer,
@@ -218,5 +219,11 @@ describe("Document Validation & Auth Crypto", () => {
     const decoded = await verifySessionToken(token);
     expect(decoded?.userId).toBe("u1");
     expect(decoded?.roleCode).toBe("ADMIN");
+  });
+
+  it("generates sequential unique Employee IDs in EMP0001 format", () => {
+    expect(computeNextEmployeeCodeFromList([])).toBe("EMP0001");
+    expect(computeNextEmployeeCodeFromList(["EMP0001", "EMP0002"])).toBe("EMP0003");
+    expect(computeNextEmployeeCodeFromList(["EMP-0001", "EMP-0005", "EMP0006"])).toBe("EMP0007");
   });
 });

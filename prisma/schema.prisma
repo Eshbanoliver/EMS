@@ -25,10 +25,12 @@ enum EmploymentType {
 }
 
 enum EmploymentStatus {
+  PENDING_APPROVAL
   ACTIVE
   INACTIVE
   ON_LEAVE
   TERMINATED
+  REJECTED
 }
 
 enum AttendanceStatus {
@@ -212,6 +214,7 @@ model User {
   role                 Role             @relation(fields: [roleId], references: [id])
   roleCode             RoleCode
   isActive             Boolean          @default(true)
+  emailVerifiedAt      DateTime?
   lastLoginAt          DateTime?
   employee             Employee?
   client               Client?
