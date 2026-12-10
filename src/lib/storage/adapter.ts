@@ -7,6 +7,11 @@ import {
   GetObjectCommand,
   DeleteObjectCommand,
 } from "@aws-sdk/client-s3";
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import type { StorageProvider } from "@prisma/client";
+
+export const DEFAULT_SUPABASE_BUCKET =
+  process.env.SUPABASE_STORAGE_BUCKET || "ems-documents";
 
 export const ALLOWED_UPLOAD_EXTENSIONS = new Set([
   "pdf",
@@ -64,6 +69,15 @@ export function validateUploadFile(
   return { valid: true, ext };
 }
 
+function useSupabaseStorage(): boolean {
+  if (process.env.STORAGE_PROVIDER === "local" || process.env.STORAGE_PROVIDER === "s3") {
+    return false;
+  }
+  return Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SECRET_KEY
+  );
+}
+
 function useS3Storage(): boolean {
   return (
     process.env.STORAGE_PROVIDER === "s3" &&
@@ -96,15 +110,50 @@ function sanitizeKeySegment(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]/g, "_");
 }
 
+function sanitizeFolderPath(folder: string): string {
+  return folder
+    .split("/")
+    .map((segment) => sanitizeKeySegment(segment))
+    .filter(Boolean)
+    .join("/");
+}
+
 export async function putPrivateObject(params: {
   folder: string;
   originalName: string;
   mimeType: string;
   buffer: Buffer;
-}): Promise<{ provider: "LOCAL" | "S3"; storageKey: string }> {
+  bucket?: string;
+}): Promise<{
+  provider: StorageProvider;
+  storageBucket: string;
+  storageKey: string;
+}> {
   const safeName = sanitizeKeySegment(params.originalName);
+  const safeFolder = sanitizeFolderPath(params.folder);
   const uniqueId = crypto.randomUUID();
-  const storageKey = `${sanitizeKeySegment(params.folder)}/${uniqueId}-${safeName}`;
+  const storageKey = `${safeFolder}/${uniqueId}-${safeName}`;
+  const bucket = params.bucket || DEFAULT_SUPABASE_BUCKET;
+
+  if (useSupabaseStorage()) {
+    const supabase = getSupabaseAdminClient();
+    const { error } = await supabase.storage
+      .from(bucket)
+      .upload(storageKey, params.buffer, {
+        contentType: params.mimeType || "application/octet-stream",
+        upsert: false,
+      });
+
+    if (error) {
+      throw new Error(`Supabase Storage upload failed: ${error.message}`);
+    }
+
+    return {
+      provider: "SUPABASE",
+      storageBucket: bucket,
+      storageKey,
+    };
+  }
 
   if (useS3Storage()) {
     const client = getS3Client();
@@ -116,7 +165,11 @@ export async function putPrivateObject(params: {
         ContentType: params.mimeType,
       })
     );
-    return { provider: "S3", storageKey };
+    return {
+      provider: "S3",
+      storageBucket: process.env.S3_BUCKET!,
+      storageKey,
+    };
   }
 
   const baseDir = getLocalBaseDir();
@@ -126,13 +179,26 @@ export async function putPrivateObject(params: {
   }
   await fs.mkdir(path.dirname(fullPath), { recursive: true });
   await fs.writeFile(fullPath, params.buffer);
-  return { provider: "LOCAL", storageKey };
+  return { provider: "LOCAL", storageBucket: "local", storageKey };
 }
 
 export async function getPrivateObject(
-  provider: "LOCAL" | "S3",
-  storageKey: string
+  provider: StorageProvider,
+  storageKey: string,
+  storageBucket: string = DEFAULT_SUPABASE_BUCKET
 ): Promise<Buffer> {
+  if (provider === "SUPABASE") {
+    const supabase = getSupabaseAdminClient();
+    const { data, error } = await supabase.storage
+      .from(storageBucket || DEFAULT_SUPABASE_BUCKET)
+      .download(storageKey);
+
+    if (error || !data) {
+      throw new Error(error?.message || "Failed to download file from Supabase Storage");
+    }
+    return Buffer.from(await data.arrayBuffer());
+  }
+
   if (provider === "S3") {
     const client = getS3Client();
     const res = await client.send(
@@ -155,9 +221,21 @@ export async function getPrivateObject(
 }
 
 export async function deletePrivateObject(
-  provider: "LOCAL" | "S3",
-  storageKey: string
+  provider: StorageProvider,
+  storageKey: string,
+  storageBucket: string = DEFAULT_SUPABASE_BUCKET
 ): Promise<void> {
+  if (provider === "SUPABASE") {
+    const supabase = getSupabaseAdminClient();
+    const { error } = await supabase.storage
+      .from(storageBucket || DEFAULT_SUPABASE_BUCKET)
+      .remove([storageKey]);
+    if (error) {
+      console.error("Supabase Storage delete warning:", error.message);
+    }
+    return;
+  }
+
   if (provider === "S3") {
     const client = getS3Client();
     await client.send(

@@ -3,10 +3,15 @@ import { prisma } from "@/lib/db/prisma";
 import { requireApiAuth } from "@/lib/auth/server";
 import { isAdminRole } from "@/lib/permissions/rbac";
 import {
-  determineCheckInStatus,
+  determineCheckInResult,
   getDateKeyInTz,
   DEFAULT_TIMEZONE,
+  DEFAULT_ATTENDANCE_RULE,
 } from "@/lib/calculations/attendance";
+import {
+  syncAttendanceRecordToSheets,
+  triggerNonBlockingSheetsSync,
+} from "@/lib/google-sheets/sync";
 import { logActivity } from "@/lib/utils/audit";
 
 export async function POST(request: NextRequest) {
@@ -45,16 +50,8 @@ export async function POST(request: NextRequest) {
   }
 
   const rule =
-    (await prisma.attendanceRule.findFirst({ where: { isDefault: true } })) ?? {
-      timezone: DEFAULT_TIMEZONE,
-      officeStartTime: "09:00",
-      officeEndTime: "18:00",
-      lateArrivalLimit: "09:30",
-      halfDayLimit: "12:00",
-      minimumWorkingHours: 8,
-      overtimeStartTime: "18:00",
-      weeklyOffDays: ["SUNDAY"],
-    };
+    (await prisma.attendanceRule.findFirst({ where: { isDefault: true } })) ??
+    DEFAULT_ATTENDANCE_RULE;
 
   const now = new Date();
   const dateKey = getDateKeyInTz(now, rule.timezone || DEFAULT_TIMEZONE);
@@ -70,13 +67,19 @@ export async function POST(request: NextRequest) {
   }
 
   const holiday = await prisma.holiday.findUnique({ where: { dateKey } });
-  const status = determineCheckInStatus(now, rule, Boolean(holiday));
+  const { status, lateMinutes } = determineCheckInResult(
+    now,
+    rule,
+    Boolean(holiday)
+  );
 
   const attendance = await prisma.attendance.upsert({
     where: { employeeId_dateKey: { employeeId: targetEmployeeId, dateKey } },
     update: {
       checkInTime: now,
       status,
+      lateMinutes,
+      isFinalized: false,
       notes: body?.notes || null,
     },
     create: {
@@ -85,6 +88,8 @@ export async function POST(request: NextRequest) {
       date: now,
       checkInTime: now,
       status,
+      lateMinutes,
+      isFinalized: false,
       notes: body?.notes || null,
     },
   });
@@ -94,8 +99,12 @@ export async function POST(request: NextRequest) {
     action: "ATTENDANCE_CHECK_IN",
     entityType: "Attendance",
     entityId: attendance.id,
-    details: { dateKey, status },
+    details: { dateKey, status, lateMinutes },
   });
+
+  triggerNonBlockingSheetsSync("check-in", () =>
+    syncAttendanceRecordToSheets(attendance.id)
+  );
 
   return NextResponse.json({ attendance }, { status: 201 });
 }

@@ -1,20 +1,22 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Save, Plus, Trash2 } from "lucide-react";
+import { Save, Plus, Trash2, FileSpreadsheet, RefreshCw, RotateCcw } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { StatusBadge } from "@/components/shared/status-badge";
 import { toast } from "sonner";
 
 export function SettingsWorkspace() {
   const [rule, setRule] = useState({
     timezone: "Asia/Kolkata",
-    officeStartTime: "09:00",
+    officeStartTime: "09:30",
     officeEndTime: "18:00",
-    lateArrivalLimit: "09:30",
-    halfDayLimit: "12:00",
+    lateArrivalLimit: "09:40",
+    halfDayLimit: "13:30",
+    halfDayHoursThreshold: "4",
     minimumWorkingHours: "8",
     overtimeStartTime: "18:00",
     overtimeRateMultiplier: "1.5",
@@ -29,9 +31,17 @@ export function SettingsWorkspace() {
   const [maxUploadMb, setMaxUploadMb] = useState("10");
   const [companyName, setCompanyName] = useState("EMS Enterprise Solutions");
   const [saving, setSaving] = useState(false);
+  const [sheetsInfo, setSheetsInfo] = useState<any>(null);
+  const [syncingSheets, setSyncingSheets] = useState(false);
 
   const load = async () => {
-    const res = await fetch("/api/settings", { cache: "no-store" });
+    const [res, gsRes] = await Promise.all([
+      fetch("/api/settings", { cache: "no-store" }),
+      fetch("/api/integrations/google-sheets", { cache: "no-store" }),
+    ]);
+    if (gsRes.ok) {
+      setSheetsInfo(await gsRes.json());
+    }
     if (!res.ok) return;
     const d = await res.json();
     if (d.rule) {
@@ -41,6 +51,7 @@ export function SettingsWorkspace() {
         officeEndTime: d.rule.officeEndTime,
         lateArrivalLimit: d.rule.lateArrivalLimit,
         halfDayLimit: d.rule.halfDayLimit,
+        halfDayHoursThreshold: String(d.rule.halfDayHoursThreshold ?? 4),
         minimumWorkingHours: String(d.rule.minimumWorkingHours),
         overtimeStartTime: d.rule.overtimeStartTime,
         overtimeRateMultiplier: String(d.rule.overtimeRateMultiplier),
@@ -61,6 +72,30 @@ export function SettingsWorkspace() {
     load();
   }, []);
 
+  const triggerSheetsSync = async (action: "sync_all" | "retry") => {
+    setSyncingSheets(true);
+    try {
+      const res = await fetch("/api/integrations/google-sheets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const d = await res.json();
+      if (action === "retry") {
+        toast.info(`Retried ${d.retried ?? 0} failed sync(s): ${d.succeeded ?? 0} resolved`);
+      } else if (d.status === "SUCCESS") {
+        toast.success("All 8 Google Sheets tabs synchronized");
+      } else if (d.status === "SKIPPED") {
+        toast.info(d.error || "Configure Google Sheets credentials in .env.local first");
+      } else {
+        toast.error(d.error || "Google Sheets sync failed");
+      }
+      load();
+    } finally {
+      setSyncingSheets(false);
+    }
+  };
+
   const saveRules = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -70,6 +105,7 @@ export function SettingsWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...rule,
+          halfDayHoursThreshold: Number(rule.halfDayHoursThreshold),
           minimumWorkingHours: Number(rule.minimumWorkingHours),
           overtimeRateMultiplier: Number(rule.overtimeRateMultiplier),
           latePenaltyRate: Number(rule.latePenaltyRate),
@@ -138,6 +174,7 @@ export function SettingsWorkspace() {
         <TabsList>
           <TabsTrigger value="rules">Attendance &amp; Salary Rules</TabsTrigger>
           <TabsTrigger value="holidays">Holiday Calendar ({holidays.length})</TabsTrigger>
+          <TabsTrigger value="sheets">Google Sheets Sync</TabsTrigger>
           <TabsTrigger value="general">General &amp; Storage</TabsTrigger>
         </TabsList>
 
@@ -145,7 +182,7 @@ export function SettingsWorkspace() {
           <Card>
             <CardHeader>
               <CardTitle>Corporate Attendance &amp; Payroll Policy</CardTitle>
-              <CardDescription>Default timezone is Asia/Kolkata</CardDescription>
+              <CardDescription>Default timezone is Asia/Kolkata (09:30 AM start, 10m grace, 4h half-day threshold)</CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={saveRules} className="space-y-4">
@@ -154,8 +191,9 @@ export function SettingsWorkspace() {
                     ["timezone", "Timezone", "text"],
                     ["officeStartTime", "Office Start Time", "time"],
                     ["officeEndTime", "Office End Time", "time"],
-                    ["lateArrivalLimit", "Late Arrival Limit", "time"],
-                    ["halfDayLimit", "Half-Day Limit", "time"],
+                    ["lateArrivalLimit", "Late Arrival Limit (Grace Cutoff)", "time"],
+                    ["halfDayHoursThreshold", "Half-Day Threshold (Hours)", "number"],
+                    ["halfDayLimit", "Half-Day Limit Time", "time"],
                     ["overtimeStartTime", "Overtime Start Time", "time"],
                     ["minimumWorkingHours", "Minimum Working Hours", "number"],
                     ["overtimeRateMultiplier", "Overtime Multiplier", "number"],
@@ -222,6 +260,97 @@ export function SettingsWorkspace() {
                   </Button>
                 </div>
               ))}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="sheets" className="space-y-4">
+          <Card>
+            <CardHeader className="flex flex-wrap flex-row items-center justify-between gap-3">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <FileSpreadsheet className="h-5 w-5" />
+                  Google Sheets Synchronization
+                </CardTitle>
+                <CardDescription>
+                  PostgreSQL remains the primary database. Attendance, leaves, holidays, departments, reports &amp; audit logs sync automatically.
+                </CardDescription>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  disabled={syncingSheets}
+                  onClick={() => triggerSheetsSync("retry")}
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Retry Failed ({sheetsInfo?.failedCount ?? 0})
+                </Button>
+                <Button
+                  disabled={syncingSheets}
+                  onClick={() => triggerSheetsSync("sync_all")}
+                >
+                  <RefreshCw className={`h-4 w-4 ${syncingSheets ? "animate-spin" : ""}`} />
+                  {syncingSheets ? "Syncing..." : "Sync Now"}
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">Configuration Status</p>
+                  <p className="font-medium mt-1">
+                    {sheetsInfo?.configured
+                      ? "Configured & Active"
+                      : "Pending .env.local Credentials"}
+                  </p>
+                </div>
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">Last Successful Sync</p>
+                  <p className="font-medium mt-1">
+                    {sheetsInfo?.lastSuccessfulSyncAt
+                      ? new Date(sheetsInfo.lastSuccessfulSyncAt).toLocaleString()
+                      : "Never synced"}
+                  </p>
+                </div>
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">Managed Tabs (8)</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {(sheetsInfo?.tabs || []).join(", ")}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-sm font-medium">Recent Sync Logs</p>
+                {(sheetsInfo?.recentLogs || []).length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No synchronization attempts logged yet.</p>
+                ) : (
+                  <div className="space-y-2 max-h-72 overflow-y-auto">
+                    {(sheetsInfo?.recentLogs || []).map((log: any) => (
+                      <div
+                        key={log.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2.5 text-xs"
+                      >
+                        <div>
+                          <span className="font-medium">{log.syncType}</span> ·{" "}
+                          <span className="text-muted-foreground">
+                            {log.recordsSynced} record(s)
+                          </span>
+                          {log.errorMessage && (
+                            <p className="text-muted-foreground mt-0.5">{log.errorMessage}</p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <StatusBadge status={log.status} />
+                          <span className="text-muted-foreground">
+                            {new Date(log.createdAt).toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </CardContent>
           </Card>
         </TabsContent>

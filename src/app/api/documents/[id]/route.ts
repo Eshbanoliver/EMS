@@ -25,7 +25,11 @@ export async function DELETE(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  await deletePrivateObject(doc.storageProvider, doc.storageKey);
+  await deletePrivateObject(
+    doc.storageProvider,
+    doc.storageKey,
+    doc.storageBucket
+  );
   await prisma.document.delete({ where: { id } });
 
   await logActivity({

@@ -1,20 +1,64 @@
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
 import type { RoleCode } from "@prisma/client";
-import {
-  SESSION_COOKIE_NAME,
-  verifySessionToken,
-  getRoleDashboardPath,
-  type SessionPayload,
-} from "./session";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { prisma } from "@/lib/db/prisma";
+import { getRoleDashboardPath, type SessionPayload } from "./session";
 import { hasPermission, type PermissionCode } from "@/lib/permissions/rbac";
 
 export async function getSession(): Promise<SessionPayload | null> {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  if (!token) return null;
-  return verifySessionToken(token);
+  try {
+    const supabase = await createSupabaseServerClient();
+    const {
+      data: { user: authUser },
+      error,
+    } = await supabase.auth.getUser();
+
+    if (error || !authUser) {
+      return null;
+    }
+
+    let dbUser = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { authUserId: authUser.id },
+          ...(authUser.email ? [{ email: authUser.email.toLowerCase() }] : []),
+        ],
+      },
+      include: {
+        employee: { select: { id: true } },
+        client: { select: { id: true } },
+      },
+    });
+
+    if (!dbUser || !dbUser.isActive) {
+      return null;
+    }
+
+    if (!dbUser.authUserId) {
+      dbUser = await prisma.user.update({
+        where: { id: dbUser.id },
+        data: { authUserId: authUser.id },
+        include: {
+          employee: { select: { id: true } },
+          client: { select: { id: true } },
+        },
+      });
+    }
+
+    return {
+      userId: dbUser.id,
+      authUserId: authUser.id,
+      username: dbUser.username,
+      email: dbUser.email,
+      fullName: dbUser.fullName,
+      roleCode: dbUser.roleCode,
+      employeeId: dbUser.employee?.id ?? null,
+      clientId: dbUser.client?.id ?? null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function requirePageSession(

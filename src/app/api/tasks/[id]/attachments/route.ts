@@ -45,8 +45,9 @@ export async function POST(
   }
 
   const buffer = Buffer.from(await file.arrayBuffer());
+  const ownerFolder = session.authUserId || session.userId;
   const stored = await putPrivateObject({
-    folder: `tasks/${task.taskCode}`,
+    folder: `${ownerFolder}/tasks/${task.taskCode}`,
     originalName: file.name,
     mimeType: file.type,
     buffer,

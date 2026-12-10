@@ -5,7 +5,12 @@ import {
   calculateCheckoutMetrics,
   getDateKeyInTz,
   DEFAULT_TIMEZONE,
+  DEFAULT_ATTENDANCE_RULE,
 } from "@/lib/calculations/attendance";
+import {
+  syncAttendanceRecordToSheets,
+  triggerNonBlockingSheetsSync,
+} from "@/lib/google-sheets/sync";
 import { logActivity } from "@/lib/utils/audit";
 
 export async function POST(request: NextRequest) {
@@ -24,16 +29,8 @@ export async function POST(request: NextRequest) {
   const breakMinutes = Math.max(0, Math.min(480, Number(body?.breakMinutes || 0)));
 
   const rule =
-    (await prisma.attendanceRule.findFirst({ where: { isDefault: true } })) ?? {
-      timezone: DEFAULT_TIMEZONE,
-      officeStartTime: "09:00",
-      officeEndTime: "18:00",
-      lateArrivalLimit: "09:30",
-      halfDayLimit: "12:00",
-      minimumWorkingHours: 8,
-      overtimeStartTime: "18:00",
-      weeklyOffDays: ["SUNDAY"],
-    };
+    (await prisma.attendanceRule.findFirst({ where: { isDefault: true } })) ??
+    DEFAULT_ATTENDANCE_RULE;
 
   const now = new Date();
   const dateKey = getDateKeyInTz(now, rule.timezone || DEFAULT_TIMEZONE);
@@ -58,12 +55,14 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { workingHours, overtimeHours } = calculateCheckoutMetrics(
-    existing.checkInTime,
-    now,
-    breakMinutes,
-    rule
-  );
+  const { workingHours, overtimeHours, finalStatus, requiresHalfDayApproval } =
+    calculateCheckoutMetrics(
+      existing.checkInTime,
+      now,
+      breakMinutes,
+      rule,
+      existing.status
+    );
 
   const attendance = await prisma.attendance.update({
     where: { id: existing.id },
@@ -72,6 +71,9 @@ export async function POST(request: NextRequest) {
       breakMinutes,
       workingHours,
       overtimeHours,
+      status: finalStatus,
+      halfDayApproved: requiresHalfDayApproval ? false : existing.halfDayApproved,
+      isFinalized: true,
     },
   });
 
@@ -80,8 +82,18 @@ export async function POST(request: NextRequest) {
     action: "ATTENDANCE_CHECK_OUT",
     entityType: "Attendance",
     entityId: attendance.id,
-    details: { dateKey, workingHours, overtimeHours },
+    details: {
+      dateKey,
+      workingHours,
+      overtimeHours,
+      finalStatus,
+      requiresHalfDayApproval,
+    },
   });
+
+  triggerNonBlockingSheetsSync("check-out", () =>
+    syncAttendanceRecordToSheets(attendance.id)
+  );
 
   return NextResponse.json({ attendance });
 }

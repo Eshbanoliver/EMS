@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db/prisma";
 import { requireApiAuth } from "@/lib/auth/server";
 import { createUserSchema } from "@/lib/validations";
 import { hashPassword } from "@/lib/auth/password";
+import { ensureSupabaseAuthUser } from "@/lib/supabase/auth-sync";
 import { logActivity } from "@/lib/utils/audit";
 
 export async function GET() {
@@ -57,9 +58,18 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const authUserId = await ensureSupabaseAuthUser({
+    email: email.toLowerCase(),
+    password,
+    fullName,
+    roleCode,
+    isActive,
+  });
+
   const passwordHash = await hashPassword(password);
   const user = await prisma.user.create({
     data: {
+      authUserId,
       username,
       email: email.toLowerCase(),
       fullName,
@@ -70,6 +80,7 @@ export async function POST(request: NextRequest) {
     },
     select: {
       id: true,
+      authUserId: true,
       username: true,
       email: true,
       fullName: true,

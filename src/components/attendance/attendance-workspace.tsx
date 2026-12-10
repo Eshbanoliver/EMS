@@ -10,6 +10,9 @@ import {
   Plus,
   Check,
   X,
+  RefreshCw,
+  FileSpreadsheet,
+  PencilLine,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -28,11 +31,26 @@ export function AttendanceWorkspace({
 }) {
   const [data, setData] = useState<any>(null);
   const [leaves, setLeaves] = useState<any[]>([]);
+  const [sheetsStatus, setSheetsStatus] = useState<any>(null);
+  const [syncingSheets, setSyncingSheets] = useState(false);
   const [loading, setLoading] = useState(true);
   const [monthFilter, setMonthFilter] = useState(new Date().toISOString().slice(0, 7));
   const [rosterFilter, setRosterFilter] = useState("ALL");
   const [breakMinutes, setBreakMinutes] = useState("30");
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const [correctOpen, setCorrectOpen] = useState(false);
+  const [correctForm, setCorrectForm] = useState({
+    employeeId: "",
+    employeeName: "",
+    dateKey: new Date().toISOString().slice(0, 10),
+    status: "PRESENT",
+    checkInTime: "",
+    checkOutTime: "",
+    breakMinutes: "30",
+    halfDayApproved: true,
+    correctionReason: "",
+    notes: "",
+  });
   const [leaveForm, setLeaveForm] = useState({
     leaveType: "CASUAL",
     startDate: new Date().toISOString().slice(0, 10),
@@ -44,20 +62,106 @@ export function AttendanceWorkspace({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [attRes, lvRes] = await Promise.all([
+      const requests: Promise<Response>[] = [
         fetch(`/api/attendance?month=${monthFilter}`, { cache: "no-store" }),
         fetch("/api/attendance/leaves", { cache: "no-store" }),
-      ]);
-      if (attRes.ok) setData(await attRes.json());
-      if (lvRes.ok) setLeaves((await lvRes.json()).leaves || []);
+      ];
+      if (mode !== "employee") {
+        requests.push(fetch("/api/integrations/google-sheets", { cache: "no-store" }));
+      }
+      const [attRes, lvRes, sheetsRes] = await Promise.all(requests);
+      if (attRes?.ok) setData(await attRes.json());
+      if (lvRes?.ok) setLeaves((await lvRes.json()).leaves || []);
+      if (sheetsRes?.ok) setSheetsStatus(await sheetsRes.json());
     } finally {
       setLoading(false);
     }
-  }, [monthFilter]);
+  }, [monthFilter, mode]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  const syncGoogleSheetsNow = async () => {
+    setSyncingSheets(true);
+    try {
+      const res = await fetch("/api/integrations/google-sheets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "sync_all", month: monthFilter }),
+      });
+      const d = await res.json();
+      if (d.status === "SUCCESS") {
+        toast.success("Attendance synchronized to Google Sheets");
+      } else if (d.status === "SKIPPED") {
+        toast.info(d.error || "Google Sheets credentials not configured yet");
+      } else {
+        toast.error(d.error || "Google Sheets sync failed");
+      }
+      load();
+    } finally {
+      setSyncingSheets(false);
+    }
+  };
+
+  const openCorrection = (
+    employeeId: string,
+    employeeName: string,
+    dateKey: string,
+    record?: any
+  ) => {
+    const toLocalInput = (iso?: string | null) => {
+      if (!iso) return "";
+      const dt = new Date(iso);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+    };
+    setCorrectForm({
+      employeeId,
+      employeeName,
+      dateKey,
+      status: record?.status || "PRESENT",
+      checkInTime: toLocalInput(record?.checkInTime),
+      checkOutTime: toLocalInput(record?.checkOutTime),
+      breakMinutes: String(record?.breakMinutes ?? 30),
+      halfDayApproved: Boolean(record?.halfDayApproved ?? true),
+      correctionReason: record?.correctionReason || "",
+      notes: record?.notes || "",
+    });
+    setCorrectOpen(true);
+  };
+
+  const submitCorrection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch("/api/attendance/correct", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        employeeId: correctForm.employeeId,
+        dateKey: correctForm.dateKey,
+        status: correctForm.status,
+        checkInTime: correctForm.checkInTime
+          ? new Date(correctForm.checkInTime).toISOString()
+          : null,
+        checkOutTime: correctForm.checkOutTime
+          ? new Date(correctForm.checkOutTime).toISOString()
+          : null,
+        breakMinutes: Number(correctForm.breakMinutes) || 0,
+        halfDayApproved: correctForm.halfDayApproved,
+        isFinalized: true,
+        correctionReason: correctForm.correctionReason,
+        notes: correctForm.notes || undefined,
+      }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      toast.error(d.error || "Attendance correction failed");
+    } else {
+      toast.success("Attendance record corrected & logged");
+      setCorrectOpen(false);
+      load();
+    }
+  };
 
   const checkIn = async (employeeId?: string) => {
     const res = await fetch("/api/attendance/check-in", {
@@ -134,9 +238,9 @@ export function AttendanceWorkspace({
           </h1>
           <p className="text-sm text-muted-foreground">
             Timezone: {data?.rule?.timezone || "Asia/Kolkata"} · Start{" "}
-            {data?.rule?.officeStartTime || "09:00"} · Late limit{" "}
-            {data?.rule?.lateArrivalLimit || "09:30"} · Half-day limit{" "}
-            {data?.rule?.halfDayLimit || "12:00"}
+            {data?.rule?.officeStartTime || "09:30"} · Grace{" "}
+            {data?.rule?.lateArrivalLimit || "09:40"} · Half-day threshold{" "}
+            {data?.rule?.halfDayHoursThreshold ?? 4}h
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -146,6 +250,26 @@ export function AttendanceWorkspace({
             onChange={(e) => setMonthFilter(e.target.value)}
             className="w-40"
           />
+          {mode === "admin" && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={syncGoogleSheetsNow}
+              disabled={syncingSheets}
+              title={
+                sheetsStatus?.lastSuccessfulSyncAt
+                  ? `Last synced: ${new Date(sheetsStatus.lastSuccessfulSyncAt).toLocaleString()}`
+                  : "Sync attendance & reports to Google Sheets"
+              }
+            >
+              {syncingSheets ? (
+                <RefreshCw className="h-4 w-4 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="h-4 w-4" />
+              )}
+              {syncingSheets ? "Syncing..." : "Sync Google Sheets"}
+            </Button>
+          )}
           {mode === "employee" && (
             <>
               <Button size="sm" onClick={() => checkIn()}>
@@ -240,16 +364,30 @@ export function AttendanceWorkspace({
                     {
                       key: "action",
                       header: "Actions",
-                      render: (r) =>
-                        !r.todayAttendance ? (
-                          <Button size="sm" variant="outline" onClick={() => checkIn(r.id)}>
-                            Mark Present
+                      render: (r) => (
+                        <div className="flex items-center gap-2">
+                          {!r.todayAttendance && (
+                            <Button size="sm" variant="outline" onClick={() => checkIn(r.id)}>
+                              Check In
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              openCorrection(
+                                r.id,
+                                r.fullName,
+                                data?.todayKey || new Date().toISOString().slice(0, 10),
+                                r.todayAttendance
+                              )
+                            }
+                          >
+                            <PencilLine className="h-3.5 w-3.5" />
+                            Correct
                           </Button>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">
-                            {r.todayAttendance.workingHours}h
-                          </span>
-                        ),
+                        </div>
+                      ),
                     },
                   ]}
                 />
@@ -282,8 +420,47 @@ export function AttendanceWorkspace({
                   },
                   { key: "break", header: "Break", render: (a) => `${a.breakMinutes}m` },
                   { key: "hours", header: "Working Hrs", render: (a) => `${a.workingHours}h` },
+                  { key: "late", header: "Late", render: (a) => (a.lateMinutes > 0 ? `${a.lateMinutes}m` : "—") },
                   { key: "ot", header: "Overtime", render: (a) => `${a.overtimeHours}h` },
-                  { key: "status", header: "Status", render: (a) => <StatusBadge status={a.status} /> },
+                  {
+                    key: "status",
+                    header: "Status",
+                    render: (a) => (
+                      <div className="flex items-center gap-1.5">
+                        <StatusBadge status={a.status} />
+                        {!a.isFinalized && (
+                          <span className="text-[10px] text-amber-600 font-medium">
+                            Open
+                          </span>
+                        )}
+                      </div>
+                    ),
+                  },
+                  ...(mode !== "employee"
+                    ? [
+                        {
+                          key: "correct",
+                          header: "Correction",
+                          render: (a: any) => (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                openCorrection(
+                                  a.employeeId,
+                                  a.employee?.fullName || "Employee",
+                                  a.dateKey,
+                                  a
+                                )
+                              }
+                            >
+                              <PencilLine className="h-3.5 w-3.5" />
+                              Edit
+                            </Button>
+                          ),
+                        },
+                      ]
+                    : []),
                 ]}
               />
             </CardContent>
@@ -384,6 +561,123 @@ export function AttendanceWorkspace({
               Cancel
             </Button>
             <Button type="submit">Submit Request</Button>
+          </div>
+        </form>
+      </FormModal>
+
+      <FormModal
+        open={correctOpen}
+        onOpenChange={setCorrectOpen}
+        title={`Attendance Correction — ${correctForm.employeeName}`}
+      >
+        <form onSubmit={submitCorrection} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label>Date</Label>
+              <Input
+                type="date"
+                value={correctForm.dateKey}
+                onChange={(e) =>
+                  setCorrectForm({ ...correctForm, dateKey: e.target.value })
+                }
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Status</Label>
+              <Select
+                value={correctForm.status}
+                onChange={(e) =>
+                  setCorrectForm({ ...correctForm, status: e.target.value })
+                }
+              >
+                <option value="PRESENT">Present</option>
+                <option value="LATE">Late</option>
+                <option value="HALF_DAY">Half Day</option>
+                <option value="ABSENT">Absent</option>
+                <option value="LEAVE">Leave</option>
+                <option value="HOLIDAY">Holiday</option>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label>Check-in Time</Label>
+              <Input
+                type="datetime-local"
+                value={correctForm.checkInTime}
+                onChange={(e) =>
+                  setCorrectForm({ ...correctForm, checkInTime: e.target.value })
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Check-out Time</Label>
+              <Input
+                type="datetime-local"
+                value={correctForm.checkOutTime}
+                onChange={(e) =>
+                  setCorrectForm({ ...correctForm, checkOutTime: e.target.value })
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Break (Minutes)</Label>
+              <Input
+                type="number"
+                min={0}
+                max={480}
+                value={correctForm.breakMinutes}
+                onChange={(e) =>
+                  setCorrectForm({ ...correctForm, breakMinutes: e.target.value })
+                }
+              />
+            </div>
+            {correctForm.status === "HALF_DAY" && (
+              <div className="space-y-1">
+                <Label>Half-Day Approval</Label>
+                <Select
+                  value={correctForm.halfDayApproved ? "true" : "false"}
+                  onChange={(e) =>
+                    setCorrectForm({
+                      ...correctForm,
+                      halfDayApproved: e.target.value === "true",
+                    })
+                  }
+                >
+                  <option value="true">Approved</option>
+                  <option value="false">Pending Approval</option>
+                </Select>
+              </div>
+            )}
+          </div>
+          <div className="space-y-1">
+            <Label>Correction Reason (Logged to Audit Trail)</Label>
+            <Textarea
+              required
+              placeholder="e.g. Forgot to check out at 18:00; approved after shift log review"
+              value={correctForm.correctionReason}
+              onChange={(e) =>
+                setCorrectForm({ ...correctForm, correctionReason: e.target.value })
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label>Remarks (Optional)</Label>
+            <Input
+              value={correctForm.notes}
+              onChange={(e) =>
+                setCorrectForm({ ...correctForm, notes: e.target.value })
+              }
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCorrectOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit">Save Correction</Button>
           </div>
         </form>
       </FormModal>

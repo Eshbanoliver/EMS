@@ -4,6 +4,7 @@ import { requireApiAuth } from "@/lib/auth/server";
 import { isAdminRole, sanitizeEmployeeForRole } from "@/lib/permissions/rbac";
 import { createEmployeeSchema } from "@/lib/validations";
 import { hashPassword } from "@/lib/auth/password";
+import { ensureSupabaseAuthUser } from "@/lib/supabase/auth-sync";
 import { logActivity } from "@/lib/utils/audit";
 import { toCsvString } from "@/lib/exports/export";
 import type { Prisma } from "@prisma/client";
@@ -136,6 +137,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    let precreatedAuthUserId: string | null = null;
+    if (data.createLoginAccount) {
+      const roleCode = data.roleCode || "EMPLOYEE";
+      precreatedAuthUserId = await ensureSupabaseAuthUser({
+        email: data.email.toLowerCase(),
+        password: data.password || "Welcome@123",
+        fullName: data.fullName,
+        roleCode,
+        isActive: data.status === "ACTIVE",
+      });
+    }
+
     const employee = await prisma.$transaction(async (tx) => {
       const count = await tx.employee.count();
       let codeNum = count + 1;
@@ -160,6 +173,7 @@ export async function POST(request: NextRequest) {
         const passwordHash = await hashPassword(data.password || "Welcome@123");
         const createdUser = await tx.user.create({
           data: {
+            authUserId: precreatedAuthUserId,
             username,
             email: data.email.toLowerCase(),
             fullName: data.fullName,

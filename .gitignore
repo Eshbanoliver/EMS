@@ -18,9 +18,12 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# env files
+# env & credentials
 .env
 .env*.local
+!.env.example
+*service-account*.json
+google-credentials*.json
 
 # typescript
 *.tsbuildinfo

@@ -1,10 +1,12 @@
 import { SignJWT, jwtVerify } from "jose";
 import type { RoleCode } from "@prisma/client";
+export { getRoleDashboardPath } from "@/lib/auth/paths";
 
 export const SESSION_COOKIE_NAME = "ems_session";
 
 export interface SessionPayload {
   userId: string;
+  authUserId?: string;
   username: string;
   email: string;
   fullName: string;
@@ -49,6 +51,7 @@ export async function verifySessionToken(
     }
     return {
       userId: String(payload.userId),
+      authUserId: payload.authUserId ? String(payload.authUserId) : undefined,
       username: String(payload.username),
       email: String(payload.email),
       fullName: String(payload.fullName),
@@ -58,23 +61,5 @@ export async function verifySessionToken(
     };
   } catch {
     return null;
-  }
-}
-
-export function getRoleDashboardPath(roleCode: RoleCode): string {
-  switch (roleCode) {
-    case "SUPER_ADMIN":
-    case "ADMIN":
-      return "/admin";
-    case "MANAGER":
-      return "/manager";
-    case "EMPLOYEE":
-      return "/employee";
-    case "TELEMARKETING":
-      return "/telemarketing";
-    case "CUSTOMER":
-      return "/customer";
-    default:
-      return "/login";
   }
 }

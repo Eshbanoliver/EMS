@@ -29,7 +29,11 @@ export async function GET(
   }
 
   try {
-    const buffer = await getPrivateObject(doc.storageProvider, doc.storageKey);
+    const buffer = await getPrivateObject(
+      doc.storageProvider,
+      doc.storageKey,
+      doc.storageBucket
+    );
     const inline = request.nextUrl.searchParams.get("inline") === "1";
 
     return new NextResponse(new Uint8Array(buffer), {

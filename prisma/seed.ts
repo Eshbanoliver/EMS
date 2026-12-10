@@ -1,8 +1,56 @@
 import { PrismaClient, RoleCode } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { ROLE_PERMISSIONS } from "../src/lib/permissions/rbac";
+import { ensureSupabaseAuthUser } from "../src/lib/supabase/auth-sync";
 
 const prisma = new PrismaClient();
+
+async function upsertSeedUser(params: {
+  username: string;
+  email: string;
+  fullName: string;
+  password: string;
+  passwordHash: string;
+  roleId: string;
+  roleCode: RoleCode;
+}) {
+  const existing = await prisma.user.findUnique({
+    where: { username: params.username },
+    select: { id: true, authUserId: true },
+  });
+
+  let authUserId = existing?.authUserId || null;
+  if (
+    process.env.NEXT_PUBLIC_SUPABASE_URL &&
+    process.env.SUPABASE_SECRET_KEY &&
+    !authUserId
+  ) {
+    authUserId = await ensureSupabaseAuthUser({
+      email: params.email,
+      password: params.password,
+      fullName: params.fullName,
+      roleCode: params.roleCode,
+      isActive: true,
+    });
+  }
+
+  return prisma.user.upsert({
+    where: { username: params.username },
+    update: {
+      ...(authUserId && !existing?.authUserId ? { authUserId } : {}),
+    },
+    create: {
+      authUserId,
+      username: params.username,
+      email: params.email.toLowerCase(),
+      fullName: params.fullName,
+      passwordHash: params.passwordHash,
+      roleId: params.roleId,
+      roleCode: params.roleCode,
+      isActive: true,
+    },
+  });
+}
 
 async function main() {
   console.log("Seeding EMS PostgreSQL database...");
@@ -80,15 +128,25 @@ async function main() {
   // 3. Default Attendance Rules (Asia/Kolkata)
   await prisma.attendanceRule.upsert({
     where: { name: "Default Corporate Policy" },
-    update: {},
+    update: {
+      timezone: "Asia/Kolkata",
+      officeStartTime: "09:30",
+      officeEndTime: "18:00",
+      lateArrivalLimit: "09:40",
+      halfDayLimit: "13:30",
+      halfDayHoursThreshold: 4.0,
+      minimumWorkingHours: 8.0,
+      overtimeStartTime: "18:00",
+    },
     create: {
       name: "Default Corporate Policy",
       isDefault: true,
       timezone: "Asia/Kolkata",
-      officeStartTime: "09:00",
+      officeStartTime: "09:30",
       officeEndTime: "18:00",
-      lateArrivalLimit: "09:30",
-      halfDayLimit: "12:00",
+      lateArrivalLimit: "09:40",
+      halfDayLimit: "13:30",
+      halfDayHoursThreshold: 4.0,
       minimumWorkingHours: 8.0,
       overtimeStartTime: "18:00",
       overtimeRateMultiplier: 1.5,
@@ -127,91 +185,68 @@ async function main() {
     });
   }
 
-  // 6. Seed Users & Employees (5 distinct roles)
-  const passwordHash = await bcrypt.hash("Demo@1234", 12);
+  // 6. Seed Users & Employees (5 distinct roles) — idempotent & synced with Supabase Auth
+  const seedPassword = process.env.SEED_DEMO_PASSWORD || "Demo@1234";
+  const passwordHash = await bcrypt.hash(seedPassword, 12);
 
-  const adminUser = await prisma.user.upsert({
-    where: { username: "admin" },
-    update: {},
-    create: {
-      username: "admin",
-      email: "admin@ems-enterprise.com",
-      fullName: "System Administrator",
-      passwordHash,
-      roleId: roleMap.get("SUPER_ADMIN")!,
-      roleCode: "SUPER_ADMIN",
-      isActive: true,
-    },
+  const adminUser = await upsertSeedUser({
+    username: "admin",
+    email: "admin@ems-enterprise.com",
+    fullName: "System Administrator",
+    password: seedPassword,
+    passwordHash,
+    roleId: roleMap.get("SUPER_ADMIN")!,
+    roleCode: "SUPER_ADMIN",
   });
 
-  const managerUser = await prisma.user.upsert({
-    where: { username: "sarah.manager" },
-    update: {},
-    create: {
-      username: "sarah.manager",
-      email: "sarah.manager@ems-enterprise.com",
-      fullName: "Sarah Johnson",
-      passwordHash,
-      roleId: roleMap.get("MANAGER")!,
-      roleCode: "MANAGER",
-      isActive: true,
-    },
+  const managerUser = await upsertSeedUser({
+    username: "sarah.manager",
+    email: "sarah.manager@ems-enterprise.com",
+    fullName: "Sarah Johnson",
+    password: seedPassword,
+    passwordHash,
+    roleId: roleMap.get("MANAGER")!,
+    roleCode: "MANAGER",
   });
 
-  const empUser1 = await prisma.user.upsert({
-    where: { username: "john.doe" },
-    update: {},
-    create: {
-      username: "john.doe",
-      email: "john.doe@ems-enterprise.com",
-      fullName: "John Doe",
-      passwordHash,
-      roleId: roleMap.get("EMPLOYEE")!,
-      roleCode: "EMPLOYEE",
-      isActive: true,
-    },
+  const empUser1 = await upsertSeedUser({
+    username: "john.doe",
+    email: "john.doe@ems-enterprise.com",
+    fullName: "John Doe",
+    password: seedPassword,
+    passwordHash,
+    roleId: roleMap.get("EMPLOYEE")!,
+    roleCode: "EMPLOYEE",
   });
 
-  const empUser2 = await prisma.user.upsert({
-    where: { username: "jane.smith" },
-    update: {},
-    create: {
-      username: "jane.smith",
-      email: "jane.smith@ems-enterprise.com",
-      fullName: "Jane Smith",
-      passwordHash,
-      roleId: roleMap.get("EMPLOYEE")!,
-      roleCode: "EMPLOYEE",
-      isActive: true,
-    },
+  const empUser2 = await upsertSeedUser({
+    username: "jane.smith",
+    email: "jane.smith@ems-enterprise.com",
+    fullName: "Jane Smith",
+    password: seedPassword,
+    passwordHash,
+    roleId: roleMap.get("EMPLOYEE")!,
+    roleCode: "EMPLOYEE",
   });
 
-  const teleUser = await prisma.user.upsert({
-    where: { username: "carlos.tele" },
-    update: {},
-    create: {
-      username: "carlos.tele",
-      email: "carlos.rivera@ems-enterprise.com",
-      fullName: "Carlos Rivera",
-      passwordHash,
-      roleId: roleMap.get("TELEMARKETING")!,
-      roleCode: "TELEMARKETING",
-      isActive: true,
-    },
+  const teleUser = await upsertSeedUser({
+    username: "carlos.tele",
+    email: "carlos.rivera@ems-enterprise.com",
+    fullName: "Carlos Rivera",
+    password: seedPassword,
+    passwordHash,
+    roleId: roleMap.get("TELEMARKETING")!,
+    roleCode: "TELEMARKETING",
   });
 
-  const customerUser = await prisma.user.upsert({
-    where: { username: "customer001" },
-    update: {},
-    create: {
-      username: "customer001",
-      email: "john.customer@techcorp.com",
-      fullName: "John Customer",
-      passwordHash,
-      roleId: roleMap.get("CUSTOMER")!,
-      roleCode: "CUSTOMER",
-      isActive: true,
-    },
+  const customerUser = await upsertSeedUser({
+    username: "customer001",
+    email: "john.customer@techcorp.com",
+    fullName: "John Customer",
+    password: seedPassword,
+    passwordHash,
+    roleId: roleMap.get("CUSTOMER")!,
+    roleCode: "CUSTOMER",
   });
 
   // Employees

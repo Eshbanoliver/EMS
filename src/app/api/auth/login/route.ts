@@ -1,12 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@/lib/db/prisma";
-import { verifyPassword } from "@/lib/auth/password";
-import {
-  SESSION_COOKIE_NAME,
-  getRoleDashboardPath,
-  getSessionTtlSeconds,
-  signSessionToken,
-} from "@/lib/auth/session";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import { getRoleDashboardPath } from "@/lib/auth/session";
 import {
   checkLoginRateLimit,
   resetLoginRateLimit,
@@ -49,19 +45,27 @@ export async function POST(request: NextRequest) {
         ],
       },
       include: {
-        employee: { select: { id: true, status: true } },
-        client: { select: { id: true, status: true } },
+        employee: { select: { id: true } },
+        client: { select: { id: true } },
       },
     });
 
-    if (!user || !user.isActive) {
+    const loginEmail = user?.email || (identifier.includes("@") ? identifier.toLowerCase() : null);
+    if (!loginEmail) {
       return NextResponse.json(
-        { error: "Invalid credentials or inactive account" },
+        { error: "Invalid credentials" },
         { status: 401 }
       );
     }
 
-    if (roleHint) {
+    if (user && !user.isActive) {
+      return NextResponse.json(
+        { error: "Account is inactive. Contact administrator." },
+        { status: 401 }
+      );
+    }
+
+    if (user && roleHint) {
       const matchesAdmin =
         roleHint === "ADMIN" &&
         (user.roleCode === "ADMIN" || user.roleCode === "SUPER_ADMIN");
@@ -73,29 +77,47 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const validPassword = await verifyPassword(password, user.passwordHash);
-    if (!validPassword) {
+    const supabase = await createSupabaseServerClient();
+    const { data: authData, error: authError } =
+      await supabase.auth.signInWithPassword({
+        email: loginEmail,
+        password,
+      });
+
+    if (authError || !authData.user) {
       return NextResponse.json(
-        { error: "Invalid credentials" },
+        { error: authError?.message || "Invalid credentials" },
         { status: 401 }
       );
     }
 
     resetLoginRateLimit(rateKey);
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginAt: new Date() },
+    if (!user) {
+      await supabase.auth.signOut();
+      return NextResponse.json(
+        { error: "User account is not provisioned in EMS directory." },
+        { status: 403 }
+      );
+    }
+
+    // Link authUserId & sync authoritative app_metadata on Supabase Auth
+    const supabaseAdmin = getSupabaseAdminClient();
+    await supabaseAdmin.auth.admin.updateUserById(authData.user.id, {
+      app_metadata: {
+        roleCode: user.roleCode,
+        emsUserId: user.id,
+        employeeId: user.employee?.id ?? null,
+        clientId: user.client?.id ?? null,
+      },
     });
 
-    const token = await signSessionToken({
-      userId: user.id,
-      username: user.username,
-      email: user.email,
-      fullName: user.fullName,
-      roleCode: user.roleCode,
-      employeeId: user.employee?.id ?? null,
-      clientId: user.client?.id ?? null,
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        authUserId: authData.user.id,
+        lastLoginAt: new Date(),
+      },
     });
 
     await logActivity({
@@ -106,7 +128,7 @@ export async function POST(request: NextRequest) {
       ipAddress: ip,
     });
 
-    const response = NextResponse.json({
+    return NextResponse.json({
       user: {
         id: user.id,
         username: user.username,
@@ -118,16 +140,6 @@ export async function POST(request: NextRequest) {
       },
       redirectTo: getRoleDashboardPath(user.roleCode),
     });
-
-    response.cookies.set(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: getSessionTtlSeconds(),
-    });
-
-    return response;
   } catch (error) {
     console.error("Login error:", error);
     return NextResponse.json(

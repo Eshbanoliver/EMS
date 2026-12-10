@@ -3,6 +3,11 @@ import { prisma } from "@/lib/db/prisma";
 import { requireApiAuth } from "@/lib/auth/server";
 import { isAdminRole } from "@/lib/permissions/rbac";
 import { leaveRequestSchema } from "@/lib/validations";
+import {
+  syncLeaveRequestToSheets,
+  triggerNonBlockingSheetsSync,
+} from "@/lib/google-sheets/sync";
+import { logActivity } from "@/lib/utils/audit";
 import { z } from "zod";
 
 export async function GET() {
@@ -59,6 +64,10 @@ export async function POST(request: NextRequest) {
     },
   });
 
+  triggerNonBlockingSheetsSync("leave-create", () =>
+    syncLeaveRequestToSheets(leave.id)
+  );
+
   return NextResponse.json({ leave }, { status: 201 });
 }
 
@@ -71,6 +80,7 @@ const reviewSchema = z.object({
 export async function PATCH(request: NextRequest) {
   const auth = await requireApiAuth({ roles: ["SUPER_ADMIN", "ADMIN", "MANAGER"] });
   if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const body = await request.json();
   const parsed = reviewSchema.safeParse(body);
@@ -78,15 +88,51 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message }, { status: 400 });
   }
 
+  const targetLeave = await prisma.leaveRequest.findUnique({
+    where: { id: parsed.data.id },
+    include: { employee: { select: { reportingManagerId: true, fullName: true } } },
+  });
+  if (!targetLeave) {
+    return NextResponse.json({ error: "Leave request not found" }, { status: 404 });
+  }
+
+  if (!isAdminRole(session.roleCode)) {
+    if (
+      session.roleCode === "MANAGER" &&
+      targetLeave.employee.reportingManagerId !== session.employeeId
+    ) {
+      return NextResponse.json(
+        { error: "Managers can only approve leaves for their direct team" },
+        { status: 403 }
+      );
+    }
+  }
+
   const leave = await prisma.leaveRequest.update({
     where: { id: parsed.data.id },
     data: {
       status: parsed.data.status,
-      reviewedById: auth.session.userId,
+      reviewedById: session.userId,
       reviewedAt: new Date(),
       reviewNote: parsed.data.reviewNote || null,
     },
   });
+
+  await logActivity({
+    userId: session.userId,
+    action: `LEAVE_${parsed.data.status}`,
+    entityType: "LeaveRequest",
+    entityId: leave.id,
+    details: {
+      employeeName: targetLeave.employee.fullName,
+      daysCount: leave.daysCount,
+      reviewNote: parsed.data.reviewNote || null,
+    },
+  });
+
+  triggerNonBlockingSheetsSync("leave-review", () =>
+    syncLeaveRequestToSheets(leave.id)
+  );
 
   return NextResponse.json({ leave });
 }

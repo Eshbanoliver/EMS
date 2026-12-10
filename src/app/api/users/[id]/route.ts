@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db/prisma";
 import { requireApiAuth } from "@/lib/auth/server";
 import { updateUserSchema } from "@/lib/validations";
 import { hashPassword } from "@/lib/auth/password";
+import { syncSupabaseAuthUserMetadata } from "@/lib/supabase/auth-sync";
 import { logActivity } from "@/lib/utils/audit";
 
 export async function PATCH(
@@ -44,6 +45,7 @@ export async function PATCH(
     },
     select: {
       id: true,
+      authUserId: true,
       username: true,
       email: true,
       fullName: true,
@@ -52,6 +54,17 @@ export async function PATCH(
       lastLoginAt: true,
     },
   });
+
+  if (user.authUserId) {
+    await syncSupabaseAuthUserMetadata({
+      authUserId: user.authUserId,
+      email: data.email,
+      password: data.password,
+      fullName: data.fullName,
+      roleCode: data.roleCode,
+      isActive: data.isActive,
+    });
+  }
 
   await logActivity({
     userId: auth.session.userId,
@@ -81,8 +94,15 @@ export async function DELETE(
   const user = await prisma.user.update({
     where: { id },
     data: { isActive: false },
-    select: { id: true, isActive: true },
+    select: { id: true, authUserId: true, isActive: true },
   });
+
+  if (user.authUserId) {
+    await syncSupabaseAuthUserMetadata({
+      authUserId: user.authUserId,
+      isActive: false,
+    });
+  }
 
   await logActivity({
     userId: auth.session.userId,

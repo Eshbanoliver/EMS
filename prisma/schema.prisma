@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 enum RoleCode {
@@ -160,8 +161,15 @@ enum DocumentCategory {
 }
 
 enum StorageProvider {
+  SUPABASE
   LOCAL
   S3
+}
+
+enum SyncStatus {
+  SUCCESS
+  FAILED
+  SKIPPED
 }
 
 model Role {
@@ -194,34 +202,37 @@ model RolePermission {
 }
 
 model User {
-  id                 String           @id @default(cuid())
-  username           String           @unique
-  email              String           @unique
-  passwordHash       String
-  fullName           String
-  roleId             String
-  role               Role             @relation(fields: [roleId], references: [id])
-  roleCode           RoleCode
-  isActive           Boolean          @default(true)
-  lastLoginAt        DateTime?
-  employee           Employee?
-  client             Client?
-  createdTasks       Task[]           @relation("TaskCreator")
-  taskComments       TaskComment[]
-  taskAttachments    TaskAttachment[]
-  approvedTimesheets Timesheet[]      @relation("TimesheetApprover")
-  createdSchedules   WorkSchedule[]   @relation("ScheduleCreator")
-  reviewedLeaves     LeaveRequest[]   @relation("LeaveReviewer")
-  generatedPayrolls  Payroll[]        @relation("PayrollGenerator")
-  reminders          Reminder[]
-  createdTickets     SupportTicket[]  @relation("TicketCreator")
-  assignedTickets    SupportTicket[]  @relation("TicketAssignee")
-  ticketMessages     TicketMessage[]
-  documents          Document[]
-  notifications      Notification[]
-  activityLogs       ActivityLog[]
-  createdAt          DateTime         @default(now())
-  updatedAt          DateTime         @updatedAt
+  id                   String           @id @default(cuid())
+  authUserId           String?          @unique @db.Uuid
+  username             String           @unique
+  email                String           @unique
+  passwordHash         String
+  fullName             String
+  roleId               String
+  role                 Role             @relation(fields: [roleId], references: [id])
+  roleCode             RoleCode
+  isActive             Boolean          @default(true)
+  lastLoginAt          DateTime?
+  employee             Employee?
+  client               Client?
+  createdTasks         Task[]           @relation("TaskCreator")
+  taskComments         TaskComment[]
+  taskAttachments      TaskAttachment[]
+  approvedTimesheets   Timesheet[]      @relation("TimesheetApprover")
+  createdSchedules     WorkSchedule[]   @relation("ScheduleCreator")
+  reviewedLeaves       LeaveRequest[]   @relation("LeaveReviewer")
+  generatedPayrolls    Payroll[]        @relation("PayrollGenerator")
+  correctedAttendances Attendance[]     @relation("AttendanceCorrector")
+  reminders            Reminder[]
+  createdTickets       SupportTicket[]  @relation("TicketCreator")
+  assignedTickets      SupportTicket[]  @relation("TicketAssignee")
+  ticketMessages       TicketMessage[]
+  documents            Document[]
+  notifications        Notification[]
+  activityLogs         ActivityLog[]
+  syncLogs             GoogleSheetsSyncLog[]
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
 
   @@index([roleCode])
   @@index([isActive])
@@ -290,41 +301,48 @@ model Employee {
 }
 
 model AttendanceRule {
-  id                      String   @id @default(cuid())
-  name                    String   @unique
-  isDefault               Boolean  @default(true)
-  timezone                String   @default("Asia/Kolkata")
-  officeStartTime         String   @default("09:00")
-  officeEndTime           String   @default("18:00")
-  lateArrivalLimit        String   @default("09:30")
-  halfDayLimit            String   @default("12:00")
-  minimumWorkingHours     Float    @default(8.0)
-  overtimeStartTime       String   @default("18:00")
-  overtimeRateMultiplier  Float    @default(1.5)
-  latePenaltyRate         Float    @default(0.1)
-  halfDayPenaltyRate      Float    @default(0.5)
-  unpaidLeaveDeductionRate Float   @default(1.0)
-  weeklyOffDays           String[] @default(["SUNDAY"])
-  updatedAt               DateTime @updatedAt
-  createdAt               DateTime @default(now())
+  id                       String   @id @default(cuid())
+  name                     String   @unique
+  isDefault                Boolean  @default(true)
+  timezone                 String   @default("Asia/Kolkata")
+  officeStartTime          String   @default("09:30")
+  officeEndTime            String   @default("18:00")
+  lateArrivalLimit         String   @default("09:40")
+  halfDayLimit             String   @default("12:00")
+  halfDayHoursThreshold    Float    @default(4.0)
+  minimumWorkingHours      Float    @default(8.0)
+  overtimeStartTime        String   @default("18:00")
+  overtimeRateMultiplier   Float    @default(1.5)
+  latePenaltyRate          Float    @default(0.1)
+  halfDayPenaltyRate       Float    @default(0.5)
+  unpaidLeaveDeductionRate Float    @default(1.0)
+  weeklyOffDays            String[] @default(["SUNDAY"])
+  updatedAt                DateTime @updatedAt
+  createdAt                DateTime @default(now())
 }
 
 model Attendance {
-  id             String           @id @default(cuid())
-  employeeId     String
-  employee       Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  dateKey        String
-  date           DateTime
-  checkInTime    DateTime?
-  checkOutTime   DateTime?
-  breakMinutes   Int              @default(0)
-  workingHours   Float            @default(0)
-  overtimeHours  Float            @default(0)
-  status         AttendanceStatus @default(PRESENT)
-  notes          String?
-  timesheetEntry TimesheetEntry?
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
+  id                String           @id @default(cuid())
+  employeeId        String
+  employee          Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  dateKey           String
+  date              DateTime
+  checkInTime       DateTime?
+  checkOutTime      DateTime?
+  breakMinutes      Int              @default(0)
+  workingHours      Float            @default(0)
+  overtimeHours     Float            @default(0)
+  lateMinutes       Int              @default(0)
+  isFinalized       Boolean          @default(false)
+  halfDayApproved   Boolean          @default(false)
+  correctedByUserId String?
+  correctedBy       User?            @relation("AttendanceCorrector", fields: [correctedByUserId], references: [id], onDelete: SetNull)
+  correctionReason  String?
+  status            AttendanceStatus @default(PRESENT)
+  notes             String?
+  timesheetEntry    TimesheetEntry?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
 
   @@unique([employeeId, dateKey])
   @@index([dateKey])
@@ -487,34 +505,34 @@ model WorkSchedule {
 }
 
 model Salary {
-  id                    String   @id @default(cuid())
-  employeeId            String   @unique
-  employee              Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  baseMonthlySalary     Float
-  hraPercentage         Float    @default(20)
-  allowances            Float    @default(0)
-  latePenaltyRate       Float?
-  halfDayPenaltyRate    Float?
-  overtimeBonusRate     Float?
-  unpaidLeaveRate       Float?
-  effectiveFrom         DateTime @default(now())
-  updatedAt             DateTime @updatedAt
+  id                 String   @id @default(cuid())
+  employeeId         String   @unique
+  employee           Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  baseMonthlySalary  Float
+  hraPercentage      Float    @default(20)
+  allowances         Float    @default(0)
+  latePenaltyRate    Float?
+  halfDayPenaltyRate Float?
+  overtimeBonusRate  Float?
+  unpaidLeaveRate    Float?
+  effectiveFrom      DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 }
 
 model Payroll {
-  id             String        @id @default(cuid())
-  month          Int
-  year           Int
-  status         PayrollStatus @default(FINALIZED)
-  generatedById  String
-  generatedBy    User          @relation("PayrollGenerator", fields: [generatedById], references: [id])
-  totalEmployees Int           @default(0)
-  totalGross     Float         @default(0)
-  totalDeductions Float        @default(0)
-  totalNet       Float         @default(0)
-  payslips       Payslip[]
-  generatedAt    DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  id              String        @id @default(cuid())
+  month           Int
+  year            Int
+  status          PayrollStatus @default(FINALIZED)
+  generatedById   String
+  generatedBy     User          @relation("PayrollGenerator", fields: [generatedById], references: [id])
+  totalEmployees  Int           @default(0)
+  totalGross      Float         @default(0)
+  totalDeductions Float         @default(0)
+  totalNet        Float         @default(0)
+  payslips        Payslip[]
+  generatedAt     DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
 
   @@unique([month, year])
 }
@@ -747,7 +765,8 @@ model Document {
   originalName    String
   mimeType        String
   fileSizeBytes   Int
-  storageProvider StorageProvider  @default(LOCAL)
+  storageProvider StorageProvider  @default(SUPABASE)
+  storageBucket   String           @default("ems-documents")
   storageKey      String
   category        DocumentCategory @default(OTHER)
   description     String?
@@ -793,4 +812,17 @@ model SystemSetting {
   category    String   @default("general")
   description String?
   updatedAt   DateTime @updatedAt
+}
+
+model GoogleSheetsSyncLog {
+  id                String     @id @default(cuid())
+  syncType          String
+  status            SyncStatus
+  recordsSynced     Int        @default(0)
+  errorMessage      String?
+  triggeredByUserId String?
+  triggeredBy       User?      @relation(fields: [triggeredByUserId], references: [id], onDelete: SetNull)
+  createdAt         DateTime   @default(now())
+
+  @@index([status, createdAt])
 }

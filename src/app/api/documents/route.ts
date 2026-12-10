@@ -78,8 +78,9 @@ export async function POST(request: NextRequest) {
   ) as DocumentCategory;
 
   const buffer = Buffer.from(await file.arrayBuffer());
+  const ownerFolder = session.authUserId || session.userId;
   const stored = await putPrivateObject({
-    folder: `documents/${session.userId}`,
+    folder: `${ownerFolder}/documents`,
     originalName: file.name,
     mimeType: file.type,
     buffer,
@@ -99,6 +100,7 @@ export async function POST(request: NextRequest) {
       mimeType: file.type || "application/octet-stream",
       fileSizeBytes: file.size,
       storageProvider: stored.provider,
+      storageBucket: stored.storageBucket,
       storageKey: stored.storageKey,
       category,
       description: description || null,

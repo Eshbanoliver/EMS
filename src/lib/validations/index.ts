@@ -136,6 +136,7 @@ export const attendanceRuleSchema = z.object({
   officeEndTime: z.string().regex(/^\d{2}:\d{2}$/),
   lateArrivalLimit: z.string().regex(/^\d{2}:\d{2}$/),
   halfDayLimit: z.string().regex(/^\d{2}:\d{2}$/),
+  halfDayHoursThreshold: z.coerce.number().min(0.5).max(12).optional().default(4),
   minimumWorkingHours: z.coerce.number().min(1).max(24),
   overtimeStartTime: z.string().regex(/^\d{2}:\d{2}$/),
   overtimeRateMultiplier: z.coerce.number().min(0).max(5),
@@ -143,6 +144,20 @@ export const attendanceRuleSchema = z.object({
   halfDayPenaltyRate: z.coerce.number().min(0).max(1),
   unpaidLeaveDeductionRate: z.coerce.number().min(0).max(2),
   weeklyOffDays: z.array(z.string()).min(1),
+});
+
+export const attendanceCorrectionSchema = z.object({
+  attendanceId: z.string().optional(),
+  employeeId: z.string().min(1),
+  dateKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  status: z.enum(["PRESENT", "LATE", "HALF_DAY", "ABSENT", "LEAVE", "HOLIDAY"]),
+  checkInTime: z.string().datetime().nullable().optional(),
+  checkOutTime: z.string().datetime().nullable().optional(),
+  breakMinutes: z.coerce.number().int().min(0).max(480).optional().default(0),
+  halfDayApproved: z.boolean().optional(),
+  isFinalized: z.boolean().optional().default(true),
+  correctionReason: z.string().trim().min(3, "Correction reason is required"),
+  notes: z.string().trim().optional(),
 });
 
 export const leaveRequestSchema = z.object({

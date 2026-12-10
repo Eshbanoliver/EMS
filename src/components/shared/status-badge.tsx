@@ -47,6 +47,9 @@ const STATUS_MAP: Record<
   HIGH: { label: "High", variant: "danger" },
   MEDIUM: { label: "Medium", variant: "warning" },
   LOW: { label: "Low", variant: "success" },
+  SUCCESS: { label: "Success", variant: "success" },
+  FAILED: { label: "Failed", variant: "danger" },
+  SKIPPED: { label: "Skipped", variant: "secondary" },
 };
 
 export function StatusBadge({ status }: { status: string }) {

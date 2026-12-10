@@ -1,0 +1,23 @@
+-- Migration 004: Covering indexes for all foreign keys
+CREATE INDEX IF NOT EXISTS "ActivityLog_userId_idx" ON "public"."ActivityLog"("userId");
+CREATE INDEX IF NOT EXISTS "Attendance_correctedByUserId_idx" ON "public"."Attendance"("correctedByUserId");
+CREATE INDEX IF NOT EXISTS "Document_clientId_idx" ON "public"."Document"("clientId");
+CREATE INDEX IF NOT EXISTS "Document_employeeId_idx" ON "public"."Document"("employeeId");
+CREATE INDEX IF NOT EXISTS "Feedback_assignedEmployeeId_idx" ON "public"."Feedback"("assignedEmployeeId");
+CREATE INDEX IF NOT EXISTS "Feedback_clientId_idx" ON "public"."Feedback"("clientId");
+CREATE INDEX IF NOT EXISTS "Feedback_orderId_idx" ON "public"."Feedback"("orderId");
+CREATE INDEX IF NOT EXISTS "GoogleSheetsSyncLog_triggeredByUserId_idx" ON "public"."GoogleSheetsSyncLog"("triggeredByUserId");
+CREATE INDEX IF NOT EXISTS "LeaveRequest_reviewedById_idx" ON "public"."LeaveRequest"("reviewedById");
+CREATE INDEX IF NOT EXISTS "Payroll_generatedById_idx" ON "public"."Payroll"("generatedById");
+CREATE INDEX IF NOT EXISTS "Reminder_leadId_idx" ON "public"."Reminder"("leadId");
+CREATE INDEX IF NOT EXISTS "RolePermission_permissionId_idx" ON "public"."RolePermission"("permissionId");
+CREATE INDEX IF NOT EXISTS "SupportTicket_clientId_idx" ON "public"."SupportTicket"("clientId");
+CREATE INDEX IF NOT EXISTS "SupportTicket_leadId_idx" ON "public"."SupportTicket"("leadId");
+CREATE INDEX IF NOT EXISTS "Task_createdByUserId_idx" ON "public"."Task"("createdByUserId");
+CREATE INDEX IF NOT EXISTS "TaskAttachment_uploadedById_idx" ON "public"."TaskAttachment"("uploadedById");
+CREATE INDEX IF NOT EXISTS "TaskComment_authorId_idx" ON "public"."TaskComment"("authorId");
+CREATE INDEX IF NOT EXISTS "TicketMessage_senderId_idx" ON "public"."TicketMessage"("senderId");
+CREATE INDEX IF NOT EXISTS "Timesheet_approvedById_idx" ON "public"."Timesheet"("approvedById");
+CREATE INDEX IF NOT EXISTS "TimesheetEntry_employeeId_idx" ON "public"."TimesheetEntry"("employeeId");
+CREATE INDEX IF NOT EXISTS "User_roleId_idx" ON "public"."User"("roleId");
+CREATE INDEX IF NOT EXISTS "WorkSchedule_createdById_idx" ON "public"."WorkSchedule"("createdById");
